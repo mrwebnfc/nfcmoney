@@ -1,5 +1,5 @@
 
-name: NFC Money Android Build
+name: NFC Money APK Builder
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Download Repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -29,33 +29,60 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install dependencies
+      - name: Extract NFC Money ZIP
+        shell: bash
+        run: |
+          ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No ZIP file found in repository!"
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          PACKAGE_FILE=$(find extracted -type f -name "package.json" | head -n 1)
+
+          if [ -z "$PACKAGE_FILE" ]; then
+            echo "ERROR: package.json not found inside ZIP!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PACKAGE_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+
+          echo "Project found at: $PROJECT_DIR"
+
+      - name: Install Dependencies
         run: npm install
+        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Install Capacitor Android
-        run: |
-          npm install @capacitor/core@^6
-          npm install @capacitor/cli@^6
-          npm install @capacitor/android@^6
+        run: npm install @capacitor/core@^6 @capacitor/cli@^6 @capacitor/android@^6
+        working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Create Android project
+      - name: Create Android Project
         run: |
           if [ ! -d android ]; then
             npx cap add android
           fi
+        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Sync Android
         run: npx cap sync android
+        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Build APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NFC-Money-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
