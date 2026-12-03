@@ -12,18 +12,16 @@ permissions:
 
 jobs:
   build:
-    name: Build APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -34,11 +32,13 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Check Capacitor
+      - name: Install Capacitor Android
         run: |
-          npm install @capacitor/core@^6 @capacitor/cli@^6 @capacitor/android@^6
+          npm install @capacitor/core@^6
+          npm install @capacitor/cli@^6
+          npm install @capacitor/android@^6
 
-      - name: Create Android project if missing
+      - name: Create Android project
         run: |
           if [ ! -d android ]; then
             npx cap add android
@@ -47,7 +47,7 @@ jobs:
       - name: Sync Android
         run: npx cap sync android
 
-      - name: Build Debug APK
+      - name: Build APK
         run: |
           cd android
           chmod +x gradlew
