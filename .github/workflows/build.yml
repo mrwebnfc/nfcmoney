@@ -1,0 +1,65 @@
+
+name: Build NFC Money APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract project
+        run: unzip -o NFC-Money-Project.zip
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
+        working-directory: NFC-Money
+        run: npm install
+
+      - name: Build web app
+        working-directory: NFC-Money
+        run: npm run build
+
+      - name: Add Android
+        working-directory: NFC-Money
+        run: npx cap add android
+
+      - name: Sync Android
+        working-directory: NFC-Money
+        run: npx cap sync android
+
+      - name: Set Android 8 minimum
+        working-directory: NFC-Money
+        run: |
+          sed -i 's/minSdkVersion = 22/minSdkVersion = 26/g' android/variables.gradle
+
+      - name: Build APK
+        working-directory: NFC-Money/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NFC-Money-APK
+          path: NFC-Money/android/app/build/outputs/apk/debug/app-debug.apk
