@@ -1,0 +1,114 @@
+name: NFC Money APK Builder
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build NFC Money APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Locate and extract NFC Money project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' | head -n 1 || true)"
+
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found project ZIP: $ZIP_FILE"
+            DEST="$RUNNER_TEMP/nfc-money-project"
+            mkdir -p "$DEST"
+            unzip -q "$ZIP_FILE" -d "$DEST"
+            SEARCH_ROOT="$DEST"
+          else
+            echo "No ZIP found; looking for an extracted project."
+            SEARCH_ROOT="$GITHUB_WORKSPACE"
+          fi
+
+          PACKAGE_FILE="$(find "$SEARCH_ROOT" -type f -name package.json \
+            -not -path '*/node_modules/*' \
+            -not -path '*/.git/*' | head -n 1 || true)"
+
+          if [ -z "$PACKAGE_FILE" ]; then
+            echo "ERROR: package.json was not found. Upload NFC-Money-Project.zip or extract its contents into the repository."
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PACKAGE_FILE")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Using project directory: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Install Node dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm install
+
+      - name: Build web assets
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm run build
+
+      - name: Verify web assets
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          test -f www/index.html
+          echo "Web assets are ready."
+
+      - name: Add Android platform if missing
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+      - name: Sync Capacitor
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npx cap sync android
+
+      - name: Configure Android SDK versions
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          if [ -f android/variables.gradle ]; then
+            sed -i -E 's/minSdkVersion = [0-9]+/minSdkVersion = 31/' android/variables.gradle
+            sed -i -E 's/compileSdkVersion = [0-9]+/compileSdkVersion = 35/' android/variables.gradle
+            sed -i -E 's/targetSdkVersion = [0-9]+/targetSdkVersion = 34/' android/variables.gradle
+          fi
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NFC-Money-APK
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          
