@@ -1,4 +1,4 @@
-name: NFC Money APK Builder
+name: NFC Money Android APK
 
 on:
   workflow_dispatch:
@@ -11,14 +11,13 @@ permissions:
 
 jobs:
   build:
-    name: Build NFC Money APK
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -32,61 +31,38 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Verify preinstalled Android SDK
-        shell: bash
-        run: |
-          echo "Android SDK: $ANDROID_HOME"
-          test -d "$ANDROID_HOME"
-          ls -la "$ANDROID_HOME"
-          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed || true
-          fi
-
-      - name: Locate and extract NFC Money project
+      - name: Locate and extract project ZIP
         shell: bash
         run: |
           set -euo pipefail
-
           ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' | head -n 1 || true)"
-
           if [ -n "$ZIP_FILE" ]; then
-            echo "Found project ZIP: $ZIP_FILE"
-            DEST="$RUNNER_TEMP/nfc-money-project"
-            mkdir -p "$DEST"
-            unzip -q "$ZIP_FILE" -d "$DEST"
-            SEARCH_ROOT="$DEST"
+            mkdir -p "$RUNNER_TEMP/nfc-money-project"
+            unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/nfc-money-project"
+            SEARCH_ROOT="$RUNNER_TEMP/nfc-money-project"
           else
-            echo "No ZIP found; looking for an extracted project."
             SEARCH_ROOT="$GITHUB_WORKSPACE"
           fi
-
-          PACKAGE_FILE="$(find "$SEARCH_ROOT" -type f -name package.json \
-            -not -path '*/node_modules/*' \
-            -not -path '*/.git/*' | head -n 1 || true)"
-
+          PACKAGE_FILE="$(find "$SEARCH_ROOT" -type f -name package.json -not -path '*/node_modules/*' | head -n 1 || true)"
           if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json was not found. Upload NFC-Money-Project.zip or extract its contents into the repository."
+            echo "package.json not found. Upload the NFC Money ZIP to the repository root."
             exit 1
           fi
-
           PROJECT_DIR="$(dirname "$PACKAGE_FILE")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Using project directory: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
+          echo "Using project: $PROJECT_DIR"
 
-      - name: Install Node dependencies
+      - name: Install dependencies
         working-directory: ${{ env.PROJECT_DIR }}
         run: npm install
 
-      - name: Build web assets
+      - name: Build web assets and offline fonts
         working-directory: ${{ env.PROJECT_DIR }}
         run: npm run build
 
       - name: Verify web assets
         working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          test -f www/index.html
-          echo "Web assets are ready."
+        run: test -f www/index.html
 
       - name: Add Android platform if missing
         working-directory: ${{ env.PROJECT_DIR }}
@@ -99,15 +75,33 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: npx cap sync android
 
-      - name: Configure Android SDK versions
+      - name: Configure Android SDK and soft keyboard
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
         run: |
+          set -e
           if [ -f android/variables.gradle ]; then
             sed -i -E 's/minSdkVersion = [0-9]+/minSdkVersion = 31/' android/variables.gradle
-            sed -i -E 's/compileSdkVersion = [0-9]+/compileSdkVersion = 35/' android/variables.gradle
             sed -i -E 's/targetSdkVersion = [0-9]+/targetSdkVersion = 34/' android/variables.gradle
           fi
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p=Path("android/app/src/main/AndroidManifest.xml")
+          s=p.read_text()
+          def patch(m):
+              tag=m.group(0)
+              if "android:windowSoftInputMode" in tag:
+                  tag=re.sub(r'android:windowSoftInputMode="[^"]*"', 'android:windowSoftInputMode="adjustResize"', tag)
+              else:
+                  tag=tag[:-1] + ' android:windowSoftInputMode="adjustResize">'
+              return tag
+          s,n=re.subn(r'<activity\b[^>]*>', patch, s, count=1, flags=re.S)
+          if not n:
+              raise SystemExit("Android activity not found in AndroidManifest.xml")
+          p.write_text(s)
+          print("Configured Android keyboard resizing.")
+          PY
 
       - name: Build debug APK
         working-directory: ${{ env.PROJECT_DIR }}/android
