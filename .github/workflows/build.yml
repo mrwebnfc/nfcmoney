@@ -1,5 +1,5 @@
 
-name: Build NFC Money APK
+name: Build NFC Money Universal APK
 
 on:
   workflow_dispatch:
@@ -17,9 +17,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract project
-        run: unzip -o NFC-Money-Project.zip
-
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -31,35 +28,65 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Extract project
+        run: unzip -o NFC-Money-Project.zip -d extracted
+
       - name: Install dependencies
-        working-directory: NFC-Money
+        working-directory: extracted/NFC-Money
         run: npm install
 
       - name: Build web app
-        working-directory: NFC-Money
+        working-directory: extracted/NFC-Money
         run: npm run build
 
       - name: Add Android
-        working-directory: NFC-Money
+        working-directory: extracted/NFC-Money
         run: npx cap add android
 
       - name: Sync Android
-        working-directory: NFC-Money
+        working-directory: extracted/NFC-Money
         run: npx cap sync android
 
-      - name: Set Android 8 minimum
-        working-directory: NFC-Money
+      - name: Set Android 12 minimum
+        working-directory: extracted/NFC-Money
         run: |
-          sed -i 's/minSdkVersion = 22/minSdkVersion = 26/g' android/variables.gradle
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
 
-      - name: Build APK
-        working-directory: NFC-Money/android
+          p = Path("android/variables.gradle")
+          s = p.read_text()
+          s, count = re.subn(
+              r'minSdkVersion\s*=\s*\d+',
+              'minSdkVersion = 31',
+              s,
+              count=1
+          )
+          if count != 1:
+              raise SystemExit("Could not set Android minimum SDK")
+          p.write_text(s)
+          print("Minimum Android SDK set to 31")
+          PY
+
+      - name: Build universal APK
+        working-directory: extracted/NFC-Money/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew --no-daemon clean assembleDebug
 
-      - name: Upload APK
+      - name: Verify APK integrity
+        run: |
+          APK="extracted/NFC-Money/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -t "$APK"
+          echo "APK integrity verified"
+          ls -lh "$APK"
+
+      - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: NFC-Money-APK
-          path: NFC-Money/android/app/build/outputs/apk/debug/app-debug.apk
+          name: NFC-Money-Android12-Universal
+          path: extracted/NFC-Money/android/app/build/outputs/apk/debug/app-debug.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
